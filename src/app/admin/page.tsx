@@ -1,0 +1,479 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Play,
+  Trash2,
+  Bug,
+  Send,
+  Database,
+} from 'lucide-react';
+import { useStore } from '@/components/StoreProvider';
+import {
+  clearTrackedEvents,
+  getDemoUserContext,
+  getQaBugFlags,
+  setQaBugFlags,
+} from '@/lib/analytics/tracker';
+import { triggerCrmScenario } from '@/lib/crm/engine';
+import { isSupabaseConfigured } from '@/lib/supabase/client';
+import type { CrmCampaignId, EventName, QaBugFlags } from '@/lib/types';
+
+const FUNNEL_STEPS: { event: EventName; label: string }[] = [
+  { event: 'quiz_started', label: '설문 시작' },
+  { event: 'quiz_completed', label: '설문 완료' },
+  { event: 'view_item', label: '상품 상세 조회' },
+  { event: 'add_to_cart', label: '장바구니 담기' },
+  { event: 'begin_checkout', label: '결제 진입' },
+  { event: 'purchase', label: '구매 완료' },
+];
+
+const QA_BUG_ITEMS: { key: keyof QaBugFlags; title: string; desc: string }[] = [
+  {
+    key: 'duplicatePurchase',
+    title: 'bug_duplicate_purchase',
+    desc: 'purchase 이벤트 2회 중복 발화 → 매출 2배 과다 집계 재현',
+  },
+  {
+    key: 'stringPrice',
+    title: 'bug_string_price',
+    desc: 'add_to_cart / purchase의 value를 "39000원" 문자열로 전송 → 타입 오류 재현',
+  },
+  {
+    key: 'missingParam',
+    title: 'bug_missing_param',
+    desc: 'add_to_cart에서 purchase_type·currency 누락 → 구독 전환 분석 누락 재현',
+  },
+];
+
+const CRM_SIMULATORS: {
+  id: CrmCampaignId;
+  title: string;
+  triggerLabel: string;
+  desc: string;
+}[] = [
+  {
+    id: 'camp_quiz_nudge',
+    title: '설문 완료 미구매 넛지',
+    triggerLabel: 'quiz_completed',
+    desc: '유저의 건강 고민 태그 기반 개인화 인앱 배너 발송',
+  },
+  {
+    id: 'camp_cart_ab',
+    title: '장바구니 이탈 A/B 테스트',
+    triggerLabel: 'add_to_cart',
+    desc: 'A그룹(TOYAK10 10% 쿠폰) vs B그룹(FREESHIP 무료배송) 자동 분기',
+  },
+  {
+    id: 'camp_churn_defense',
+    title: 'VIP 구독 해지 Webhook 알림',
+    triggerLabel: 'subscription_canceled',
+    desc: 'LTV 10만 원 이상 고가치 고객 이탈 시 외부 Webhook(/api/crm/webhook) 전송',
+  },
+];
+
+export default function AdminGrowthLabPage() {
+  const { trackedEvents, crmMessages, userContext, refreshUserContext } = useStore();
+  const [bugFlags, setBugFlagsState] = useState<QaBugFlags>({
+    duplicatePurchase: false,
+    stringPrice: false,
+    missingParam: false,
+  });
+  const [onlyWarnings, setOnlyWarnings] = useState(false);
+  const [simFeedback, setSimFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBugFlagsState(getQaBugFlags());
+  }, []);
+
+  const warningCount = useMemo(
+    () => trackedEvents.reduce((acc, e) => acc + e.qaWarnings.length, 0),
+    [trackedEvents],
+  );
+
+  const funnelCounts = useMemo(() => {
+    const counts = FUNNEL_STEPS.map((step) => ({
+      ...step,
+      count: trackedEvents.filter((e) => e.eventName === step.event).length,
+    }));
+    const max = Math.max(1, ...counts.map((c) => c.count));
+    return counts.map((c) => ({ ...c, pct: Math.round((c.count / max) * 100) }));
+  }, [trackedEvents]);
+
+  const visibleEvents = useMemo(
+    () => (onlyWarnings ? trackedEvents.filter((e) => e.qaWarnings.length > 0) : trackedEvents),
+    [trackedEvents, onlyWarnings],
+  );
+
+  const handleToggleBug = (key: keyof QaBugFlags) => {
+    const next = setQaBugFlags({ [key]: !bugFlags[key] });
+    setBugFlagsState(next);
+  };
+
+  const handleRunCrmSimulator = async (campaignId: CrmCampaignId) => {
+    const ctx = getDemoUserContext();
+    const meta =
+      campaignId === 'camp_churn_defense'
+        ? {
+            subscriptionId: 'sub_001',
+            productName: '액티브 비타민 B 콤플렉스',
+            reason: 'price',
+            ltvAmount: 115600,
+            monthlyPrice: 28900,
+          }
+        : campaignId === 'camp_cart_ab'
+          ? { cartValue: 59500, itemCount: 2 }
+          : { healthTags: ctx.healthTags.length > 0 ? ctx.healthTags : ['fatigue', 'eye'] };
+
+    const msg = await triggerCrmScenario(campaignId, ctx, meta);
+    refreshUserContext();
+    setSimFeedback(
+      `[${msg.campaignId}] Group ${msg.abGroup} 발송 완료 (${msg.channel}${
+        msg.couponCode ? ` · 쿠폰 ${msg.couponCode}` : ''
+      })`,
+    );
+  };
+
+  const handleClear = () => {
+    clearTrackedEvents();
+    refreshUserContext();
+  };
+
+  const gtmConfigured = Boolean(process.env.NEXT_PUBLIC_GTM_ID);
+  const amplitudeConfigured = Boolean(process.env.NEXT_PUBLIC_AMPLITUDE_API_KEY);
+
+  return (
+    <div className="min-h-[calc(100vh-140px)] bg-[#F7F8F9] py-10 sm:py-14">
+      <div className="mx-auto max-w-[1080px] px-5 sm:px-6">
+        {/* Header */}
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF7F0] px-3 py-1 text-[12px] font-semibold text-[#14532D]">
+              <Activity className="h-3.5 w-3.5" />
+              ToYak Growth &amp; CRM Console
+            </div>
+            <h1 className="mt-2.5 text-[28px] font-bold tracking-[-0.03em] text-[#191F28] sm:text-[32px]">
+              실시간 트래킹 QA · CRM 자동화 검증
+            </h1>
+          </div>
+
+          {/* Connected stack status pills */}
+          <div className="flex flex-wrap gap-2 text-[12px]">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
+                gtmConfigured
+                  ? 'border-[#D8E8DD] bg-[#EDF7F0] text-[#14532D]'
+                  : 'border-[#E5E8EB] bg-white text-[#6B7684]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${gtmConfigured ? 'bg-[#14532D]' : 'bg-[#9CA3AF]'}`}
+              />
+              GTM {gtmConfigured ? 'Connected' : 'Local DataLayer'}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
+                amplitudeConfigured
+                  ? 'border-[#D8E8DD] bg-[#EDF7F0] text-[#14532D]'
+                  : 'border-[#E5E8EB] bg-white text-[#6B7684]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  amplitudeConfigured ? 'bg-[#14532D]' : 'bg-[#9CA3AF]'
+                }`}
+              />
+              Amplitude {amplitudeConfigured ? 'Connected' : 'Fallback'}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
+                isSupabaseConfigured
+                  ? 'border-[#D8E8DD] bg-[#EDF7F0] text-[#14532D]'
+                  : 'border-[#E5E8EB] bg-white text-[#6B7684]'
+              }`}
+            >
+              <Database className="h-3 w-3" />
+              Supabase {isSupabaseConfigured ? 'Connected' : 'Local Mode'}
+            </span>
+          </div>
+        </div>
+
+        {/* KPI Cards */}
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-[#E5E8EB] bg-white p-5">
+            <p className="text-[12px] font-semibold text-[#6B7684]">수집된 이벤트</p>
+            <p className="mt-2 text-[28px] font-bold text-[#191F28] tabular-nums">
+              {trackedEvents.length}
+            </p>
+            <p className="mt-1 text-[12px] text-[#8B95A1]">Taxonomy 16종 기준</p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E5E8EB] bg-white p-5">
+            <p className="text-[12px] font-semibold text-[#6B7684]">QA 위반 감지</p>
+            <p
+              className={`mt-2 text-[28px] font-bold tabular-nums ${
+                warningCount > 0 ? 'text-[#E11D48]' : 'text-[#14532D]'
+              }`}
+            >
+              {warningCount}건
+            </p>
+            <p className="mt-1 text-[12px] text-[#8B95A1]">
+              {warningCount > 0 ? '실시간 스키마 오류 탐지됨' : '모든 이벤트 스키마 정상'}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E5E8EB] bg-white p-5">
+            <p className="text-[12px] font-semibold text-[#6B7684]">CRM 발송 로그</p>
+            <p className="mt-2 text-[28px] font-bold text-[#191F28] tabular-nums">
+              {crmMessages.length}건
+            </p>
+            <p className="mt-1 text-[12px] text-[#8B95A1]">인앱 배너 · Webhook</p>
+          </div>
+
+          <div className="rounded-2xl border border-[#E5E8EB] bg-white p-5">
+            <p className="text-[12px] font-semibold text-[#6B7684]">현재 세션 컨텍스트</p>
+            <p className="mt-2 font-mono text-[16px] font-bold text-[#191F28]">
+              Group {userContext.abGroup} · {userContext.userId.slice(0, 12)}
+            </p>
+            <p className="mt-1 truncate text-[12px] text-[#8B95A1]">
+              Tags:{' '}
+              {userContext.healthTags.length > 0 ? userContext.healthTags.join(', ') : '미수집'}
+            </p>
+          </div>
+        </div>
+
+        {/* Funnel + QA Bug Toggle */}
+        <div className="mt-6 grid gap-6 lg:grid-cols-12">
+          {/* Funnel summary */}
+          <div className="rounded-2xl border border-[#E5E8EB] bg-white p-6 lg:col-span-6">
+            <h2 className="text-[16px] font-bold text-[#191F28]">실시간 커머스 퍼널</h2>
+            <p className="mt-1 text-[13px] text-[#6B7684]">
+              현재 세션에서 발생한 핵심 전환 단계별 이벤트 집계입니다.
+            </p>
+
+            <div className="mt-6 space-y-3.5">
+              {funnelCounts.map((item) => (
+                <div key={item.event}>
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="font-medium text-[#333D4B]">
+                      {item.label}{' '}
+                      <code className="ml-1 font-mono text-[11px] text-[#8B95A1]">
+                        {item.event}
+                      </code>
+                    </span>
+                    <span className="font-bold text-[#191F28] tabular-nums">{item.count}</span>
+                  </div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#F0F2F5]">
+                    <div
+                      className="h-full rounded-full bg-[#14532D] transition-all duration-300"
+                      style={{ width: `${item.count > 0 ? Math.max(6, item.pct) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* QA Intentional Bug Switches */}
+          <div className="rounded-2xl border border-[#E5E8EB] bg-white p-6 lg:col-span-6">
+            <div className="flex items-center gap-2">
+              <Bug className="h-4 w-4 text-[#E11D48]" />
+              <h2 className="text-[16px] font-bold text-[#191F28]">
+                마테크 QA 결함 시뮬레이터 (ON/OFF)
+              </h2>
+            </div>
+            <p className="mt-1 text-[13px] text-[#6B7684]">
+              버그를 켠 뒤 장바구니·결제를 진행하면 아래 Validator가 스키마 위반을 즉시 탐지합니다.
+            </p>
+
+            <div className="mt-5 space-y-3">
+              {QA_BUG_ITEMS.map((item) => {
+                const enabled = bugFlags[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    className={`flex items-center justify-between gap-4 rounded-xl border p-4 transition-colors ${
+                      enabled
+                        ? 'border-[#FECDD3] bg-[#FFF1F2]/60'
+                        : 'border-[#F0F2F5] bg-[#FAFBFC]'
+                    }`}
+                  >
+                    <div>
+                      <code className="font-mono text-[13px] font-bold text-[#191F28]">
+                        {item.title}
+                      </code>
+                      <p className="mt-0.5 text-[12px] text-[#4E5968]">{item.desc}</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      onClick={() => handleToggleBug(item.key)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                        enabled ? 'bg-[#E11D48]' : 'bg-[#D1D6DB]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          enabled ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* CRM Scenario 3-Pack Simulator */}
+        <div className="mt-6 rounded-2xl border border-[#E5E8EB] bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Send className="h-4 w-4 text-[#14532D]" />
+              <h2 className="text-[16px] font-bold text-[#191F28]">
+                CRM 자동화 시나리오 3종 즉시 실행
+              </h2>
+            </div>
+            {simFeedback ? (
+              <span className="rounded-full bg-[#EDF7F0] px-3 py-1 text-[12px] font-semibold text-[#14532D]">
+                {simFeedback}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            {CRM_SIMULATORS.map((sim) => (
+              <div
+                key={sim.id}
+                className="flex flex-col justify-between rounded-xl border border-[#E5E8EB] bg-[#FAFBFC] p-4"
+              >
+                <div>
+                  <code className="font-mono text-[11px] font-semibold text-[#14532D]">
+                    {sim.triggerLabel}
+                  </code>
+                  <h3 className="mt-1 text-[15px] font-bold text-[#191F28]">{sim.title}</h3>
+                  <p className="mt-1 text-[12px] leading-relaxed text-[#4E5968]">{sim.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleRunCrmSimulator(sim.id)}
+                  className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#191F28] px-4 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#333D4B]"
+                >
+                  <Play className="h-3 w-3 fill-white" /> 시나리오 트리거
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Live Event Stream & QA Validator */}
+        <div className="mt-6 rounded-2xl border border-[#E5E8EB] bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-[16px] font-bold text-[#191F28]">
+                실시간 Event Stream &amp; QA Validator
+              </h2>
+              <p className="mt-0.5 text-[12px] text-[#6B7684]">
+                최신 이벤트가 상단에 표시됩니다. 스토어·설문·구독관리에서 행동하면 즉시 기록됩니다.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOnlyWarnings((v) => !v)}
+                className={`rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                  onlyWarnings
+                    ? 'bg-[#E11D48] text-white'
+                    : 'border border-[#E5E8EB] bg-white text-[#4E5968] hover:text-[#191F28]'
+                }`}
+              >
+                QA 경고만 보기 ({warningCount})
+              </button>
+              <button
+                type="button"
+                onClick={handleClear}
+                className="inline-flex items-center gap-1 rounded-full border border-[#E5E8EB] bg-white px-3.5 py-1.5 text-[12px] font-semibold text-[#6B7684] hover:text-[#191F28]"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> 초기화
+              </button>
+            </div>
+          </div>
+
+          {visibleEvents.length === 0 ? (
+            <div className="mt-6 rounded-xl border border-dashed border-[#E5E8EB] py-12 text-center text-[13px] text-[#8B95A1]">
+              {onlyWarnings
+                ? '감지된 QA 위반 이벤트가 없습니다.'
+                : '아직 수집된 이벤트가 없습니다. 위 CRM 시뮬레이터를 누르거나 스토어에서 상품을 클릭해 보세요.'}
+            </div>
+          ) : (
+            <div className="mt-5 space-y-3">
+              {visibleEvents.map((evt) => (
+                <div
+                  key={evt.id}
+                  className={`rounded-xl border p-4 ${
+                    evt.qaWarnings.length > 0
+                      ? 'border-[#FECDD3] bg-[#FFF1F2]/40'
+                      : 'border-[#F0F2F5] bg-[#FAFBFC]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="rounded-md bg-[#191F28] px-2 py-0.5 font-mono text-[12px] font-semibold text-white">
+                        {evt.eventName}
+                      </code>
+                      <span className="font-mono text-[12px] text-[#6B7684]">{evt.pagePath}</span>
+                      <span className="rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#4E5968] ring-1 ring-[#E5E8EB]">
+                        Group {evt.abGroup}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px]">
+                      {evt.qaWarnings.length === 0 ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#14532D]">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> QA Pass
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#E11D48]">
+                          <AlertTriangle className="h-3.5 w-3.5" /> QA 위반 {evt.qaWarnings.length}건
+                        </span>
+                      )}
+                      <span className="font-mono text-[#8B95A1] tabular-nums">
+                        {new Date(evt.timestamp).toLocaleTimeString('ko-KR')}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* QA Warnings */}
+                  {evt.qaWarnings.length > 0 ? (
+                    <div className="mt-2.5 space-y-1">
+                      {evt.qaWarnings.map((w, idx) => (
+                        <div
+                          key={`${evt.id}-w-${idx}`}
+                          className="rounded-lg bg-[#FFE4E6] px-3 py-1.5 text-[12px] font-medium text-[#9F1239]"
+                        >
+                          [{w.code}] <code className="font-mono font-bold">{w.field}</code> —{' '}
+                          {w.message}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  {/* Compact JSON payload */}
+                  <pre className="mt-2.5 overflow-x-auto rounded-lg bg-white p-3 font-mono text-[11px] leading-relaxed text-[#333D4B] ring-1 ring-[#EEF0F2]">
+                    {JSON.stringify(evt.properties, null, 2)}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
