@@ -1,9 +1,11 @@
 'use client';
 
 import { useMemo, useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Play,
   Trash2,
@@ -182,8 +184,15 @@ export default function AdminGrowthLabPage() {
             </h1>
           </div>
 
-          {/* Connected stack status pills */}
-          <div className="flex flex-wrap gap-2 text-[12px]">
+          {/* Connected stack status pills + CSM Dashboard link */}
+          <div className="flex flex-wrap items-center gap-2 text-[12px]">
+            <Link
+              href="/csm"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#14532D] px-3.5 py-1.5 font-semibold text-white transition-colors hover:bg-[#0F3F22]"
+            >
+              <span>CSM 대시보드</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
                 integration.gtm
