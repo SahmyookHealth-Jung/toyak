@@ -33,6 +33,7 @@ export function ProductDetailClient({ product }: { product: ProductDetail }) {
   }, [product]);
 
   const handleSelectPurchaseType = (nextType: PurchaseType) => {
+    if (nextType === purchaseType) return;
     setPurchaseType(nextType);
     setAddedFeedback(false);
     void trackEvent('select_purchase_type', {
@@ -43,7 +44,9 @@ export function ProductDetailClient({ product }: { product: ProductDetail }) {
   };
 
   const handleSelectCycle = (days: SubscriptionCycleDays) => {
+    if (days === cycleDays) return;
     setCycleDays(days);
+    setAddedFeedback(false);
     void trackEvent('select_purchase_type', {
       item_id: product.id,
       purchase_type: 'subscription',
@@ -134,19 +137,21 @@ export function ProductDetailClient({ product }: { product: ProductDetail }) {
               </ul>
             </div>
 
+            {/* Purchase type & cycle selector as sibling interactive elements */}
             <div className="mt-7 space-y-3">
               <div
-                onClick={() => handleSelectPurchaseType('subscription')}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === 'Enter' && handleSelectPurchaseType('subscription')}
-                className={`cursor-pointer rounded-2xl border p-5 transition-all ${
+                className={`overflow-hidden rounded-2xl border transition-all ${
                   purchaseType === 'subscription'
                     ? 'border-[#14532D] bg-[#EDF7F0]/45'
                     : 'border-[#E5E8EB] bg-white hover:border-[#CFD5DC]'
                 }`}
               >
-                <div className="flex items-start justify-between">
+                <button
+                  type="button"
+                  aria-pressed={purchaseType === 'subscription'}
+                  onClick={() => handleSelectPurchaseType('subscription')}
+                  className="flex w-full cursor-pointer items-start justify-between p-5 text-left"
+                >
                   <div className="flex items-center gap-2.5">
                     <span
                       className={`mt-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 ${
@@ -180,18 +185,16 @@ export function ProductDetailClient({ product }: { product: ProductDetail }) {
                       {product.subscriptionPrice.toLocaleString()}원
                     </p>
                   </div>
-                </div>
+                </button>
 
                 {purchaseType === 'subscription' ? (
-                  <div
-                    className="mt-4 flex items-center gap-2 border-t border-[#D8E8DD] pt-4"
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  <div className="flex items-center gap-2 border-t border-[#D8E8DD] px-5 py-3.5">
                     <span className="text-[12px] font-semibold text-[#4E5968]">배송 주기</span>
                     {([30, 60] as SubscriptionCycleDays[]).map((days) => (
                       <button
                         key={days}
                         type="button"
+                        aria-pressed={cycleDays === days}
                         onClick={() => handleSelectCycle(days)}
                         className={`rounded-full px-3.5 py-1 text-[12px] font-semibold transition-colors ${
                           cycleDays === days
@@ -206,40 +209,37 @@ export function ProductDetailClient({ product }: { product: ProductDetail }) {
                 ) : null}
               </div>
 
-              <div
+              <button
+                type="button"
+                aria-pressed={purchaseType === 'one_time'}
                 onClick={() => handleSelectPurchaseType('one_time')}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === 'Enter' && handleSelectPurchaseType('one_time')}
-                className={`cursor-pointer rounded-2xl border p-5 transition-all ${
+                className={`flex w-full cursor-pointer items-center justify-between rounded-2xl border p-5 text-left transition-all ${
                   purchaseType === 'one_time'
                     ? 'border-[#191F28] bg-[#F9FAFB]'
                     : 'border-[#E5E8EB] bg-white hover:border-[#CFD5DC]'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${
-                        purchaseType === 'one_time'
-                          ? 'border-[#191F28] bg-[#191F28]'
-                          : 'border-[#D1D6DB]'
-                      }`}
-                    >
-                      {purchaseType === 'one_time' ? (
-                        <span className="h-2 w-2 rounded-full bg-white" />
-                      ) : null}
-                    </span>
-                    <div>
-                      <span className="text-[16px] font-bold text-[#191F28]">1회 단품 구매</span>
-                      <p className="text-[13px] text-[#6B7684]">배송비 3,000원 (5만 원 이상 무료)</p>
-                    </div>
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${
+                      purchaseType === 'one_time'
+                        ? 'border-[#191F28] bg-[#191F28]'
+                        : 'border-[#D1D6DB]'
+                    }`}
+                  >
+                    {purchaseType === 'one_time' ? (
+                      <span className="h-2 w-2 rounded-full bg-white" />
+                    ) : null}
+                  </span>
+                  <div>
+                    <span className="text-[16px] font-bold text-[#191F28]">1회 단품 구매</span>
+                    <p className="text-[13px] text-[#6B7684]">배송비 3,000원 (5만 원 이상 무료)</p>
                   </div>
-                  <p className="text-[18px] font-bold text-[#191F28] tabular-nums">
-                    {product.oneTimePrice.toLocaleString()}원
-                  </p>
                 </div>
-              </div>
+                <p className="text-[18px] font-bold text-[#191F28] tabular-nums">
+                  {product.oneTimePrice.toLocaleString()}원
+                </p>
+              </button>
             </div>
 
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">

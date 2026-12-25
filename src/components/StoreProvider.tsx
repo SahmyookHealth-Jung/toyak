@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useCallback, useSyncExternalStore } from 'react';
 import type {
   CancelReason,
   CartItem,
@@ -15,6 +15,7 @@ import type {
 } from '@/lib/types';
 import { getProductById } from '@/lib/data/products';
 import {
+  createPersistentStore,
   getDemoUserContext,
   getTrackedEvents,
   initAnalytics,
@@ -24,13 +25,11 @@ import {
 import {
   dismissCrmMessage,
   getActiveCrmMessages,
+  getCrmLogs,
   subscribeCrmUpdates,
   triggerCrmScenario,
+  type CrmLogEntry,
 } from '@/lib/crm/engine';
-
-const STORAGE_CART = 'toyak_cart_v2';
-const STORAGE_SUBS = 'toyak_subs_v2';
-const STORAGE_ORDERS = 'toyak_orders_v2';
 
 const INITIAL_SUBSCRIPTIONS: Subscription[] = [
   {
@@ -57,6 +56,80 @@ const INITIAL_SUBSCRIPTIONS: Subscription[] = [
   },
 ];
 
+// Stable server snapshot constants (module-level so useSyncExternalStore never loops)
+const SERVER_CART: CartItem[] = [];
+const SERVER_ORDERS: OrderRecord[] = [];
+const SERVER_EVENTS: TrackedEventRecord[] = [];
+const SERVER_CRM_MESSAGES: CrmMessage[] = [];
+const SERVER_CRM_LOGS: CrmLogEntry[] = [];
+const SERVER_USER_CONTEXT: DemoUserContext = {
+  userId: 'usr_demo',
+  sessionId: 'ses_demo',
+  abGroup: 'A',
+  healthTags: [],
+  utmSource: 'direct',
+};
+
+const cartStore = createPersistentStore<CartItem[]>({
+  key: 'toyak_cart_v2',
+  fallback: SERVER_CART,
+  parse: (raw) => (Array.isArray(raw) ? (raw as CartItem[]) : null),
+});
+
+const subsStore = createPersistentStore<Subscription[]>({
+  key: 'toyak_subs_v2',
+  fallback: INITIAL_SUBSCRIPTIONS,
+  parse: (raw) => (Array.isArray(raw) ? (raw as Subscription[]) : null),
+});
+
+const ordersStore = createPersistentStore<OrderRecord[]>({
+  key: 'toyak_orders_v2',
+  fallback: SERVER_ORDERS,
+  parse: (raw) => (Array.isArray(raw) ? (raw as OrderRecord[]) : null),
+});
+
+const getServerCart = () => SERVER_CART;
+const getServerSubs = () => INITIAL_SUBSCRIPTIONS;
+const getServerOrders = () => SERVER_ORDERS;
+const getServerUserContext = () => SERVER_USER_CONTEXT;
+const getServerEvents = () => SERVER_EVENTS;
+const getServerCrmMessages = () => SERVER_CRM_MESSAGES;
+const getServerCrmLogs = () => SERVER_CRM_LOGS;
+
+/** 배송 1회당 금액(monthlyPrice)을 30일 기준 MRR로 환산 */
+export function calculateSubscriptionMrr(
+  cyclePrice: number,
+  cycleDays: SubscriptionCycleDays,
+): number {
+  return Math.round((cyclePrice * 30) / cycleDays);
+}
+
+function formatIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysToDate(base: Date, days: number): string {
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+  return formatIsoDate(next);
+}
+
+function addMonthsToIsoDate(isoDate: string, months: number): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return addDaysToDate(new Date(), months * 30);
+  }
+  const [y, m, d] = parts;
+  const target = new Date(y, m - 1 + months, d);
+  // Handle month-end overflow (e.g. Jan 31 + 1 month -> Feb 28)
+  if (target.getDate() !== d) {
+    target.setDate(0);
+  }
+  return formatIsoDate(target);
+}
+
 interface StoreContextValue {
   cart: CartItem[];
   subscriptions: Subscription[];
@@ -64,6 +137,7 @@ interface StoreContextValue {
   userContext: DemoUserContext;
   trackedEvents: TrackedEventRecord[];
   crmMessages: CrmMessage[];
+  crmLogs: CrmLogEntry[];
   cartCount: number;
   cartTotal: number;
   addToCart: (
@@ -77,95 +151,38 @@ interface StoreContextValue {
   clearCart: () => void;
   completeDemoOrder: (couponCode?: string, discountAmount?: number) => OrderRecord;
   updateSubscriptionCycle: (subId: string, afterDays: SubscriptionCycleDays) => void;
+  pauseSubscription: (subId: string) => void;
   applyRetentionOffer: (subId: string, offerType: RetentionOfferType) => void;
-  cancelSubscription: (subId: string, reason: CancelReason) => void;
+  cancelSubscription: (subId: string, reason: CancelReason) => Promise<CrmMessage | null>;
   reactivateSubscription: (subId: string) => void;
   dismissCrm: (id: string) => void;
-  refreshUserContext: () => void;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
-const SSR_FALLBACK_USER: DemoUserContext = {
-  userId: 'usr_demo',
-  sessionId: 'ses_demo',
-  abGroup: 'A',
-  healthTags: [],
-  utmSource: 'direct',
-};
-
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [subscriptions, setSubscriptions] = useState<Subscription[]>(INITIAL_SUBSCRIPTIONS);
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [userContext, setUserContext] = useState<DemoUserContext>(SSR_FALLBACK_USER);
-  const [trackedEvents, setTrackedEvents] = useState<TrackedEventRecord[]>([]);
-  const [crmMessages, setCrmMessages] = useState<CrmMessage[]>([]);
-  const [hydrated, setHydrated] = useState(false);
+  const cart = useSyncExternalStore(cartStore.subscribe, cartStore.get, getServerCart);
+  const subscriptions = useSyncExternalStore(subsStore.subscribe, subsStore.get, getServerSubs);
+  const orders = useSyncExternalStore(ordersStore.subscribe, ordersStore.get, getServerOrders);
+  const userContext = useSyncExternalStore(
+    subscribeEventUpdates,
+    getDemoUserContext,
+    getServerUserContext,
+  );
+  const trackedEvents = useSyncExternalStore(
+    subscribeEventUpdates,
+    getTrackedEvents,
+    getServerEvents,
+  );
+  const crmMessages = useSyncExternalStore(
+    subscribeCrmUpdates,
+    getActiveCrmMessages,
+    getServerCrmMessages,
+  );
+  const crmLogs = useSyncExternalStore(subscribeCrmUpdates, getCrmLogs, getServerCrmLogs);
 
   useEffect(() => {
     initAnalytics();
-    setUserContext(getDemoUserContext());
-    setTrackedEvents(getTrackedEvents());
-    setCrmMessages(getActiveCrmMessages());
-
-    try {
-      const savedCart = localStorage.getItem(STORAGE_CART);
-      if (savedCart) setCart(JSON.parse(savedCart));
-      const savedSubs = localStorage.getItem(STORAGE_SUBS);
-      if (savedSubs) setSubscriptions(JSON.parse(savedSubs));
-      const savedOrders = localStorage.getItem(STORAGE_ORDERS);
-      if (savedOrders) setOrders(JSON.parse(savedOrders));
-    } catch {
-      // Ignore storage parse errors
-    }
-    setHydrated(true);
-
-    const unsubEvents = subscribeEventUpdates(() => {
-      setTrackedEvents([...getTrackedEvents()]);
-      setUserContext(getDemoUserContext());
-    });
-    const unsubCrm = subscribeCrmUpdates(() => {
-      setCrmMessages([...getActiveCrmMessages()]);
-    });
-
-    return () => {
-      unsubEvents();
-      unsubCrm();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_CART, JSON.stringify(cart));
-    } catch {
-      // ignore
-    }
-  }, [cart, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_SUBS, JSON.stringify(subscriptions));
-    } catch {
-      // ignore
-    }
-  }, [subscriptions, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_ORDERS, JSON.stringify(orders));
-    } catch {
-      // ignore
-    }
-  }, [orders, hydrated]);
-
-  const refreshUserContext = useCallback(() => {
-    setUserContext(getDemoUserContext());
-    setTrackedEvents([...getTrackedEvents()]);
-    setCrmMessages([...getActiveCrmMessages()]);
   }, []);
 
   const addToCart = useCallback(
@@ -180,7 +197,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const unitPrice =
         purchaseType === 'subscription' ? product.subscriptionPrice : product.oneTimePrice;
 
-      setCart((prev) => {
+      cartStore.update((prev) => {
         const idx = prev.findIndex(
           (i) => i.productId === productId && i.purchaseType === purchaseType,
         );
@@ -216,7 +233,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const updateCartQuantity = useCallback(
     (productId: string, purchaseType: PurchaseType, delta: number) => {
-      setCart((prev) =>
+      cartStore.update((prev) =>
         prev
           .map((item) =>
             item.productId === productId && item.purchaseType === purchaseType
@@ -230,76 +247,78 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const removeFromCart = useCallback((productId: string, purchaseType: PurchaseType) => {
-    setCart((prev) =>
+    cartStore.update((prev) =>
       prev.filter((i) => !(i.productId === productId && i.purchaseType === purchaseType)),
     );
   }, []);
 
   const clearCart = useCallback(() => {
-    setCart([]);
+    cartStore.update(() => []);
   }, []);
 
-  const completeDemoOrder = useCallback(
-    (couponCode?: string, discountAmount = 0): OrderRecord => {
-      const ctx = getDemoUserContext();
-      const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-      const isSubscription = cart.some((item) => item.purchaseType === 'subscription');
-      const shippingFee = isSubscription || subtotal >= 50000 ? 0 : 3000;
-      const totalAmount = Math.max(0, subtotal + shippingFee - discountAmount);
-      const order: OrderRecord = {
-        id: `ord_${Date.now().toString().slice(-6)}`,
-        userId: ctx.userId,
-        items: [...cart],
-        subtotal,
-        discountAmount,
-        totalAmount,
-        couponCode,
-        isSubscription,
-        createdAt: new Date().toISOString(),
-      };
+  const completeDemoOrder = useCallback((couponCode?: string, discountAmount = 0): OrderRecord => {
+    const currentCart = cartStore.get();
+    const ctx = getDemoUserContext();
+    const now = new Date();
+    const subtotal = currentCart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    const isSubscription = currentCart.some((item) => item.purchaseType === 'subscription');
+    const shippingFee = isSubscription || subtotal >= 50000 ? 0 : 3000;
+    const totalAmount = Math.max(0, subtotal + shippingFee - discountAmount);
 
-      setOrders((prev) => [order, ...prev]);
+    const order: OrderRecord = {
+      id: `ord_${Date.now().toString().slice(-6)}`,
+      userId: ctx.userId,
+      items: [...currentCart],
+      subtotal,
+      discountAmount,
+      totalAmount,
+      couponCode,
+      isSubscription,
+      createdAt: now.toISOString(),
+    };
 
-      // Add new subscriptions if any
-      const newSubs: Subscription[] = cart
-        .filter((i) => i.purchaseType === 'subscription')
-        .map((i, idx) => ({
+    ordersStore.update((prev) => [order, ...prev]);
+
+    const newSubs: Subscription[] = currentCart
+      .filter((i) => i.purchaseType === 'subscription')
+      .map((i, idx) => {
+        const cyclePrice = i.unitPrice * i.quantity;
+        return {
           id: `sub_${Date.now().toString().slice(-5)}_${idx}`,
           productId: i.productId,
-          productName: i.productName,
-          monthlyPrice: i.unitPrice,
+          productName: i.quantity > 1 ? `${i.productName} ×${i.quantity}` : i.productName,
+          monthlyPrice: cyclePrice,
           cycleDays: i.cycleDays,
           status: 'active',
           subMonths: 1,
-          ltvAmount: i.unitPrice,
-          nextBillingDate: '2027-01-25',
-        }));
-
-      if (newSubs.length > 0) {
-        setSubscriptions((prev) => [...newSubs, ...prev]);
-      }
-
-      void trackEvent('purchase', {
-        transaction_id: order.id,
-        value: totalAmount,
-        discount_amount: discountAmount,
-        is_subscription: isSubscription,
-        item_count: cart.reduce((s, i) => s + i.quantity, 0),
-        currency: 'KRW',
+          ltvAmount: cyclePrice,
+          nextBillingDate: addDaysToDate(now, i.cycleDays),
+        };
       });
 
-      setCart([]);
-      return order;
-    },
-    [cart],
-  );
+    if (newSubs.length > 0) {
+      subsStore.update((prev) => [...newSubs, ...prev]);
+    }
+
+    void trackEvent('purchase', {
+      transaction_id: order.id,
+      value: totalAmount,
+      discount_amount: discountAmount,
+      is_subscription: isSubscription,
+      item_count: currentCart.reduce((s, i) => s + i.quantity, 0),
+      currency: 'KRW',
+    });
+
+    cartStore.update(() => []);
+    return order;
+  }, []);
 
   const updateSubscriptionCycle = useCallback(
     (subId: string, afterDays: SubscriptionCycleDays) => {
-      const target = subscriptions.find((s) => s.id === subId);
+      const target = subsStore.get().find((s) => s.id === subId);
       if (!target || target.cycleDays === afterDays) return;
 
-      setSubscriptions((prev) =>
+      subsStore.update((prev) =>
         prev.map((sub) => (sub.id === subId ? { ...sub, cycleDays: afterDays } : sub)),
       );
 
@@ -309,42 +328,60 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         after_days: afterDays,
       });
     },
-    [subscriptions],
+    [],
   );
 
-  const applyRetentionOffer = useCallback(
-    (subId: string, offerType: RetentionOfferType) => {
-      const target = subscriptions.find((s) => s.id === subId);
-      if (!target) return;
+  const pauseSubscription = useCallback((subId: string) => {
+    const target = subsStore.get().find((s) => s.id === subId);
+    if (!target || target.status !== 'active') return;
 
-      setSubscriptions((prev) =>
-        prev.map((sub) =>
-          sub.id === subId
-            ? {
-                ...sub,
-                status: offerType === 'pause_1m' ? 'paused' : 'active',
-                retentionOffer: offerType,
-              }
-            : sub,
-        ),
-      );
+    subsStore.update((prev) =>
+      prev.map((sub) =>
+        sub.id === subId
+          ? {
+              ...sub,
+              status: 'paused',
+              nextBillingDate: addMonthsToIsoDate(sub.nextBillingDate, 1),
+            }
+          : sub,
+      ),
+    );
+  }, []);
 
-      void trackEvent('retention_offer_accepted', {
-        subscription_id: target.id,
-        offer_type: offerType,
-        saved_mrr: target.monthlyPrice,
-      });
-    },
-    [subscriptions],
-  );
+  const applyRetentionOffer = useCallback((subId: string, offerType: RetentionOfferType) => {
+    const target = subsStore.get().find((s) => s.id === subId);
+    if (!target) return;
+
+    subsStore.update((prev) =>
+      prev.map((sub) =>
+        sub.id === subId
+          ? {
+              ...sub,
+              status: offerType === 'pause_1m' ? 'paused' : 'active',
+              retentionOffer: offerType,
+              nextBillingDate:
+                offerType === 'pause_1m'
+                  ? addMonthsToIsoDate(sub.nextBillingDate, 1)
+                  : sub.nextBillingDate,
+            }
+          : sub,
+      ),
+    );
+
+    void trackEvent('retention_offer_accepted', {
+      subscription_id: target.id,
+      offer_type: offerType,
+      saved_mrr: calculateSubscriptionMrr(target.monthlyPrice, target.cycleDays),
+    });
+  }, []);
 
   const cancelSubscription = useCallback(
-    (subId: string, reason: CancelReason) => {
-      const target = subscriptions.find((s) => s.id === subId);
-      if (!target) return;
+    (subId: string, reason: CancelReason): Promise<CrmMessage | null> => {
+      const target = subsStore.get().find((s) => s.id === subId);
+      if (!target) return Promise.resolve(null);
       const ctx = getDemoUserContext();
 
-      setSubscriptions((prev) =>
+      subsStore.update((prev) =>
         prev.map((sub) =>
           sub.id === subId ? { ...sub, status: 'canceled', cancelReason: reason } : sub,
         ),
@@ -353,10 +390,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       void trackEvent('subscription_canceled', {
         subscription_id: target.id,
         reason,
-        lost_mrr: target.monthlyPrice,
+        lost_mrr: calculateSubscriptionMrr(target.monthlyPrice, target.cycleDays),
         ltv_amount: target.ltvAmount,
       });
-      void triggerCrmScenario('camp_churn_defense', ctx, {
+
+      return triggerCrmScenario('camp_churn_defense', ctx, {
         subscriptionId: target.id,
         productName: target.productName,
         reason,
@@ -364,11 +402,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ltvAmount: target.ltvAmount,
       });
     },
-    [subscriptions],
+    [],
   );
 
   const reactivateSubscription = useCallback((subId: string) => {
-    setSubscriptions((prev) =>
+    subsStore.update((prev) =>
       prev.map((sub) =>
         sub.id === subId
           ? { ...sub, status: 'active', cancelReason: undefined, retentionOffer: undefined }
@@ -379,7 +417,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const dismissCrm = useCallback((id: string) => {
     dismissCrmMessage(id);
-    setCrmMessages([...getActiveCrmMessages()]);
   }, []);
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -394,6 +431,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         userContext,
         trackedEvents,
         crmMessages,
+        crmLogs,
         cartCount,
         cartTotal,
         addToCart,
@@ -402,11 +440,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         clearCart,
         completeDemoOrder,
         updateSubscriptionCycle,
+        pauseSubscription,
         applyRetentionOffer,
         cancelSubscription,
         reactivateSubscription,
         dismissCrm,
-        refreshUserContext,
       }}
     >
       {children}

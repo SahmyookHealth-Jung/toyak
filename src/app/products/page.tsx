@@ -1,7 +1,7 @@
 'use client';
 
-import { Suspense, useMemo, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { Suspense, useMemo } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { PRODUCTS } from '@/lib/data/products';
@@ -11,16 +11,21 @@ import { ProductCard } from '@/components/ProductCard';
 const FILTER_TAGS: Array<'all' | HealthTag> = ['all', 'fatigue', 'eye', 'gut', 'sleep', 'immunity'];
 
 function ProductsContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const initialTag = searchParams.get('tag') as HealthTag | null;
-  const [activeTag, setActiveTag] = useState<'all' | HealthTag>(
-    initialTag && FILTER_TAGS.includes(initialTag) ? initialTag : 'all',
-  );
+  const rawTag = searchParams.get('tag') as HealthTag | null;
+  const activeTag: 'all' | HealthTag =
+    rawTag && FILTER_TAGS.includes(rawTag) ? rawTag : 'all';
 
   const filtered = useMemo(() => {
     if (activeTag === 'all') return PRODUCTS;
     return PRODUCTS.filter((p) => p.healthTags.includes(activeTag));
   }, [activeTag]);
+
+  const handleSelectTag = (tag: 'all' | HealthTag) => {
+    const nextHref = tag === 'all' ? '/products' : `/products?tag=${tag}`;
+    router.replace(nextHref, { scroll: false });
+  };
 
   return (
     <div className="bg-white py-14 sm:py-20">
@@ -52,7 +57,7 @@ function ProductsContent() {
               <button
                 key={tag}
                 type="button"
-                onClick={() => setActiveTag(tag)}
+                onClick={() => handleSelectTag(tag)}
                 className={`rounded-full px-4 py-2 text-[14px] font-medium transition-all ${
                   active
                     ? 'bg-[#191F28] text-white'

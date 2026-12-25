@@ -1,22 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { Minus, Plus, Trash2, ArrowRight, Sparkles } from 'lucide-react';
+import { Minus, Plus, Trash2, ArrowRight } from 'lucide-react';
 import { useStore } from '@/components/StoreProvider';
 import { PRODUCTS } from '@/lib/data/products';
 import { ProductVisual } from '@/components/ProductVisual';
-import { getDemoUserContext } from '@/lib/analytics/tracker';
-import { triggerCrmScenario } from '@/lib/crm/engine';
 
 export default function CartPage() {
-  const {
-    cart,
-    cartTotal,
-    updateCartQuantity,
-    removeFromCart,
-    addToCart,
-    refreshUserContext,
-  } = useStore();
+  const { cart, cartTotal, updateCartQuantity, removeFromCart, addToCart } = useStore();
 
   const hasSubscription = cart.some((item) => item.purchaseType === 'subscription');
   const shippingFee = cart.length === 0 || hasSubscription || cartTotal >= 50000 ? 0 : 3000;
@@ -24,36 +15,14 @@ export default function CartPage() {
     (p) => !cart.some((c) => c.productId === p.id),
   ).slice(0, 2);
 
-  const handleSimulateAbandonment = async () => {
-    const ctx = getDemoUserContext();
-    await triggerCrmScenario('camp_cart_ab', ctx, {
-      cartValue: cartTotal,
-      itemCount: cart.reduce((s, i) => s + i.quantity, 0),
-    });
-    refreshUserContext();
-  };
-
   return (
     <div className="min-h-[calc(100vh-140px)] bg-[#F9FAFB] py-12 sm:py-16">
       <div className="mx-auto max-w-[1080px] px-5 sm:px-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-[13px] font-semibold text-[#14532D]">Cart</p>
-            <h1 className="mt-1 text-[30px] font-bold tracking-[-0.03em] text-[#191F28]">
-              장바구니
-            </h1>
-          </div>
-
-          {cart.length > 0 ? (
-            <button
-              type="button"
-              onClick={handleSimulateAbandonment}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#D8E8DD] bg-[#EDF7F0] px-4 py-2 text-[13px] font-semibold text-[#14532D] transition-colors hover:bg-[#DCFCE7]"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              장바구니 이탈 CRM (A/B 테스트) 실행
-            </button>
-          ) : null}
+        <div>
+          <p className="text-[13px] font-semibold text-[#14532D]">Cart</p>
+          <h1 className="mt-1 text-[30px] font-bold tracking-[-0.03em] text-[#191F28]">
+            장바구니
+          </h1>
         </div>
 
         {cart.length === 0 ? (
@@ -64,7 +33,7 @@ export default function CartPage() {
             </p>
             <div className="mt-7 flex justify-center gap-3">
               <Link
-                href="/quiz"
+                href="/quiz?entry=cart"
                 className="rounded-full bg-[#14532D] px-6 py-3 text-[14px] font-semibold text-white hover:bg-[#0F3F22]"
               >
                 30초 건강 설문하기

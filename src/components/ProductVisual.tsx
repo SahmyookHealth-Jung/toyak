@@ -16,7 +16,7 @@ const PALETTES: Record<
     cap: '#1B4332',
     accent: '#D97706',
     code: 'B-01',
-    unit: '60 CAPS',
+    unit: '30 TABS',
   },
   prod_lutein_eye: {
     bg: '#F6F4EF',
@@ -56,7 +56,7 @@ const PALETTES: Record<
     cap: '#14532D',
     accent: '#65A30D',
     code: 'VD-2K',
-    unit: '90 TABS',
+    unit: '30 TABS',
   },
 };
 

@@ -1,13 +1,28 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CheckCircle2, Tag, Activity, ArrowRight } from 'lucide-react';
 import { useStore } from '@/components/StoreProvider';
-import { trackEvent } from '@/lib/analytics/tracker';
+import { getIntegrationStatus, trackEvent } from '@/lib/analytics/tracker';
 import type { OrderRecord } from '@/lib/types';
 
-export default function CheckoutPage() {
+function getConnectedTargetsText(): string {
+  const status = getIntegrationStatus();
+  const connected = [
+    status.gtm ? 'GTM DataLayer' : null,
+    status.amplitude ? 'Amplitude' : null,
+    status.supabase ? 'Supabase' : null,
+  ].filter((item): item is string => Boolean(item));
+
+  if (connected.length === 0) {
+    return '로컬 로그에 기록되었습니다.';
+  }
+  return `${connected.join(' · ')}에 기록되었습니다.`;
+}
+
+function CheckoutContent() {
   const { cart, cartTotal, completeDemoOrder } = useStore();
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
@@ -32,6 +47,15 @@ export default function CheckoutPage() {
 
   const handleApplyCoupon = () => {
     const code = couponInput.trim().toUpperCase();
+    if (!code) {
+      setCouponMessage('쿠폰 코드를 입력해 주세요.');
+      return;
+    }
+    if (appliedCoupon === code) {
+      setCouponMessage('이미 적용된 쿠폰입니다.');
+      return;
+    }
+
     if (code === 'TOYAK10') {
       const discount = Math.round(cartTotal * 0.1);
       setAppliedCoupon('TOYAK10');
@@ -39,13 +63,16 @@ export default function CheckoutPage() {
       setCouponMessage(`10% 할인 쿠폰(-${discount.toLocaleString()}원)이 적용되었습니다.`);
       void trackEvent('apply_coupon', { coupon_code: 'TOYAK10', discount_amount: discount });
     } else if (code === 'FREESHIP') {
-      const discount = baseShipping > 0 ? baseShipping : 3000;
+      if (baseShipping === 0) {
+        setCouponMessage('이미 무료배송이 적용된 주문입니다.');
+        return;
+      }
       setAppliedCoupon('FREESHIP');
-      setDiscountAmount(discount);
-      setCouponMessage(`첫 달 배송비 혜택(-${discount.toLocaleString()}원)이 적용되었습니다.`);
-      void trackEvent('apply_coupon', { coupon_code: 'FREESHIP', discount_amount: discount });
+      setDiscountAmount(baseShipping);
+      setCouponMessage(`무료배송 혜택(-${baseShipping.toLocaleString()}원)이 적용되었습니다.`);
+      void trackEvent('apply_coupon', { coupon_code: 'FREESHIP', discount_amount: baseShipping });
     } else {
-      setCouponMessage('유효하지 않은 쿠폰입니다. 데모 쿠폰: TOYAK10 또는 FREESHIP');
+      setCouponMessage('유효하지 않은 쿠폰입니다. 사용 가능 코드: TOYAK10 또는 FREESHIP');
     }
   };
 
@@ -66,14 +93,15 @@ export default function CheckoutPage() {
               데모 주문이 완료되었습니다
             </h1>
             <p className="mt-2 text-[14px] text-[#6B7684]">
-              주문번호 <span className="font-mono font-semibold text-[#191F28]">{completedOrder.id}</span> ·{' '}
+              주문번호{' '}
+              <span className="font-mono font-semibold text-[#191F28]">{completedOrder.id}</span> ·{' '}
               <span className="font-semibold text-[#191F28] tabular-nums">
                 {completedOrder.totalAmount.toLocaleString()}원
               </span>
             </p>
             <p className="mt-4 rounded-xl bg-[#F7F8F5] px-4 py-3 text-[13px] text-[#4E5968]">
-              <code className="font-mono font-semibold text-[#14532D]">purchase</code> 이벤트가
-              GTM DataLayer·Amplitude·Supabase 로그에 기록되었습니다.
+              <code className="font-mono font-semibold text-[#14532D]">purchase</code> 이벤트가{' '}
+              {getConnectedTargetsText()}
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -150,12 +178,12 @@ export default function CheckoutPage() {
         <div className="mt-4 rounded-2xl border border-[#E5E8EB] bg-white p-6">
           <div className="flex items-center gap-2 text-[15px] font-bold text-[#191F28]">
             <Tag className="h-4 w-4 text-[#14532D]" />
-            쿠폰 적용 (CRM A/B 테스트 코드)
+            할인 쿠폰
           </div>
           <p className="mt-1 text-[12px] text-[#6B7684]">
-            테스트 코드: <code className="font-mono font-semibold text-[#14532D]">TOYAK10</code>{' '}
+            프로모션 코드: <code className="font-mono font-semibold text-[#14532D]">TOYAK10</code>{' '}
             (10% 할인) / <code className="font-mono font-semibold text-[#14532D]">FREESHIP</code>{' '}
-            (배송비 3,000원 할인)
+            (무료배송)
           </p>
           <div className="mt-3.5 flex gap-2">
             <input
@@ -218,4 +246,9 @@ export default function CheckoutPage() {
       </div>
     </div>
   );
+}
+
+export default function CheckoutPage() {
+  const router = useRouter();
+  return <CheckoutContent key={router.bfcacheId} />;
 }

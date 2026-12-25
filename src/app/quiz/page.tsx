@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Check, ShoppingBag, RotateCcw } from 'lucide-react';
 import { HEALTH_TAG_LABELS, type HealthTag } from '@/lib/types';
@@ -20,9 +20,8 @@ import { triggerCrmScenario } from '@/lib/crm/engine';
 import { useStore } from '@/components/StoreProvider';
 import { ProductVisual } from '@/components/ProductVisual';
 
-function QuizContent() {
-  const searchParams = useSearchParams();
-  const { addToCart, refreshUserContext } = useStore();
+function QuizContent({ entryPoint }: { entryPoint: string }) {
+  const { addToCart } = useStore();
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [concerns, setConcerns] = useState<HealthTag[]>([]);
@@ -34,9 +33,8 @@ function QuizContent() {
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    const entryPoint = searchParams.get('entry') ?? 'direct';
     void trackEvent('quiz_started', { entry_point: entryPoint });
-  }, [searchParams]);
+  }, [entryPoint]);
 
   const step1 = QUIZ_STEPS[0];
   const step2 = QUIZ_STEPS[1];
@@ -88,7 +86,6 @@ function QuizContent() {
       void triggerCrmScenario('camp_quiz_nudge', updatedCtx ?? getDemoUserContext(), {
         healthTags: recommendation.healthTags,
       });
-      refreshUserContext();
       setStep(4);
     }
   };
@@ -106,6 +103,7 @@ function QuizContent() {
     setLifestyle([]);
     setBudget('standard');
     setBundleAdded(false);
+    void trackEvent('quiz_started', { entry_point: 'restart' });
   };
 
   return (
@@ -358,7 +356,6 @@ function QuizContent() {
               ))}
             </div>
 
-            {/* Bundle Summary */}
             <div className="mt-6 rounded-2xl border border-[#E5E8EB] bg-[#F7F8F5] p-6">
               <div className="flex items-baseline justify-between">
                 <div>
@@ -408,7 +405,6 @@ function QuizContent() {
               </div>
             </div>
 
-            {/* Budget alternatives */}
             {recommendation.alternatives.length > 0 ? (
               <div className="mt-6 rounded-2xl border border-[#E5E8EB] bg-white p-5">
                 <p className="text-[13px] font-semibold text-[#6B7684]">
@@ -448,6 +444,13 @@ function QuizContent() {
   );
 }
 
+function QuizBoundary() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const entry = searchParams.get('entry') ?? 'direct';
+  return <QuizContent key={`${router.bfcacheId}:${entry}`} entryPoint={entry} />;
+}
+
 export default function QuizPage() {
   return (
     <Suspense
@@ -457,7 +460,7 @@ export default function QuizPage() {
         </div>
       }
     >
-      <QuizContent />
+      <QuizBoundary />
     </Suspense>
   );
 }

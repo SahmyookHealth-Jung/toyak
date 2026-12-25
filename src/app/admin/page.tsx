@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -10,17 +10,22 @@ import {
   Bug,
   Send,
   Database,
+  History,
 } from 'lucide-react';
-import { useStore } from '@/components/StoreProvider';
+import { calculateSubscriptionMrr, useStore } from '@/components/StoreProvider';
 import {
+  DEFAULT_QA_BUG_FLAGS,
   clearTrackedEvents,
   getDemoUserContext,
+  getIntegrationStatus,
   getQaBugFlags,
   setQaBugFlags,
+  subscribeEventUpdates,
 } from '@/lib/analytics/tracker';
-import { triggerCrmScenario } from '@/lib/crm/engine';
-import { isSupabaseConfigured } from '@/lib/supabase/client';
-import type { CrmCampaignId, EventName, QaBugFlags } from '@/lib/types';
+import { triggerCrmScenario, type CrmLogEntry } from '@/lib/crm/engine';
+import type { AbGroup, CrmCampaignId, EventName, QaBugFlags } from '@/lib/types';
+
+const getServerQaBugFlags = (): QaBugFlags => DEFAULT_QA_BUG_FLAGS;
 
 const FUNNEL_STEPS: { event: EventName; label: string }[] = [
   { event: 'quiz_started', label: '설문 시작' },
@@ -59,13 +64,13 @@ const CRM_SIMULATORS: {
     id: 'camp_quiz_nudge',
     title: '설문 완료 미구매 넛지',
     triggerLabel: 'quiz_completed',
-    desc: '유저의 건강 고민 태그 기반 개인화 인앱 배너 발송',
+    desc: '유저의 건강 고민 태그 기반 개인화 인앱 배너 및 Webhook 발송',
   },
   {
     id: 'camp_cart_ab',
     title: '장바구니 이탈 A/B 테스트',
     triggerLabel: 'add_to_cart',
-    desc: 'A그룹(TOYAK10 10% 쿠폰) vs B그룹(FREESHIP 무료배송) 자동 분기',
+    desc: 'A안(TOYAK10 10% 쿠폰) vs B안(FREESHIP 무료배송) 분기 테스트',
   },
   {
     id: 'camp_churn_defense',
@@ -75,23 +80,41 @@ const CRM_SIMULATORS: {
   },
 ];
 
-export default function AdminGrowthLabPage() {
-  const { trackedEvents, crmMessages, userContext, refreshUserContext } = useStore();
-  const [bugFlags, setBugFlagsState] = useState<QaBugFlags>({
-    duplicatePurchase: false,
-    stringPrice: false,
-    missingParam: false,
-  });
-  const [onlyWarnings, setOnlyWarnings] = useState(false);
-  const [simFeedback, setSimFeedback] = useState<string | null>(null);
+const CRM_STATUS_META: Record<CrmLogEntry['status'], { label: string; className: string }> = {
+  triggered: { label: '인앱 노출', className: 'bg-[#EDF7F0] text-[#14532D]' },
+  sent: { label: 'Webhook 전송됨', className: 'bg-[#14532D] text-white' },
+  skipped: { label: 'URL 미설정', className: 'bg-[#FEF3C7] text-[#92400E]' },
+  failed: { label: '전송 실패', className: 'bg-[#FFE4E6] text-[#9F1239]' },
+};
 
-  useEffect(() => {
-    setBugFlagsState(getQaBugFlags());
-  }, []);
+export default function AdminGrowthLabPage() {
+  const { trackedEvents, crmLogs, subscriptions, userContext } = useStore();
+  const bugFlags = useSyncExternalStore(
+    subscribeEventUpdates,
+    getQaBugFlags,
+    getServerQaBugFlags,
+  );
+
+  const [onlyWarnings, setOnlyWarnings] = useState(false);
+  const [cartAbVariant, setCartAbVariant] = useState<AbGroup>('A');
+  const [simFeedback, setSimFeedback] = useState<string | null>(null);
 
   const warningCount = useMemo(
     () => trackedEvents.reduce((acc, e) => acc + e.qaWarnings.length, 0),
     [trackedEvents],
+  );
+
+  const activeMrr = useMemo(
+    () =>
+      subscriptions
+        .filter((s) => s.status === 'active')
+        .reduce((sum, s) => sum + calculateSubscriptionMrr(s.monthlyPrice, s.cycleDays), 0),
+    [subscriptions],
+  );
+
+  const totalLtv = useMemo(
+    () => subscriptions.reduce((sum, s) => sum + s.ltvAmount, 0),
+    [subscriptions],
   );
 
   const funnelCounts = useMemo(() => {
@@ -109,41 +132,40 @@ export default function AdminGrowthLabPage() {
   );
 
   const handleToggleBug = (key: keyof QaBugFlags) => {
-    const next = setQaBugFlags({ [key]: !bugFlags[key] });
-    setBugFlagsState(next);
+    setQaBugFlags({ [key]: !bugFlags[key] });
   };
 
   const handleRunCrmSimulator = async (campaignId: CrmCampaignId) => {
     const ctx = getDemoUserContext();
+    const targetCtx =
+      campaignId === 'camp_cart_ab' ? { ...ctx, abGroup: cartAbVariant } : ctx;
+
     const meta =
       campaignId === 'camp_churn_defense'
         ? {
             subscriptionId: 'sub_001',
             productName: '액티브 비타민 B 콤플렉스',
             reason: 'price',
+            subMonths: 4,
             ltvAmount: 115600,
-            monthlyPrice: 28900,
           }
         : campaignId === 'camp_cart_ab'
           ? { cartValue: 59500, itemCount: 2 }
           : { healthTags: ctx.healthTags.length > 0 ? ctx.healthTags : ['fatigue', 'eye'] };
 
-    const msg = await triggerCrmScenario(campaignId, ctx, meta);
-    refreshUserContext();
+    const msg = await triggerCrmScenario(campaignId, targetCtx, meta);
     setSimFeedback(
-      `[${msg.campaignId}] Group ${msg.abGroup} 발송 완료 (${msg.channel}${
-        msg.couponCode ? ` · 쿠폰 ${msg.couponCode}` : ''
-      })`,
+      `[${msg.campaignId}] Group ${msg.abGroup} 실행 완료 (${
+        msg.webhookDispatched ? 'in_app + webhook' : 'in_app'
+      }${msg.couponCode ? ` · 쿠폰 ${msg.couponCode}` : ''})`,
     );
   };
 
   const handleClear = () => {
     clearTrackedEvents();
-    refreshUserContext();
   };
 
-  const gtmConfigured = Boolean(process.env.NEXT_PUBLIC_GTM_ID);
-  const amplitudeConfigured = Boolean(process.env.NEXT_PUBLIC_AMPLITUDE_API_KEY);
+  const integration = getIntegrationStatus();
 
   return (
     <div className="min-h-[calc(100vh-140px)] bg-[#F7F8F9] py-10 sm:py-14">
@@ -164,39 +186,41 @@ export default function AdminGrowthLabPage() {
           <div className="flex flex-wrap gap-2 text-[12px]">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
-                gtmConfigured
-                  ? 'border-[#D8E8DD] bg-[#EDF7F0] text-[#14532D]'
-                  : 'border-[#E5E8EB] bg-white text-[#6B7684]'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${gtmConfigured ? 'bg-[#14532D]' : 'bg-[#9CA3AF]'}`}
-              />
-              GTM {gtmConfigured ? 'Connected' : 'Local DataLayer'}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
-                amplitudeConfigured
+                integration.gtm
                   ? 'border-[#D8E8DD] bg-[#EDF7F0] text-[#14532D]'
                   : 'border-[#E5E8EB] bg-white text-[#6B7684]'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  amplitudeConfigured ? 'bg-[#14532D]' : 'bg-[#9CA3AF]'
+                  integration.gtm ? 'bg-[#14532D]' : 'bg-[#9CA3AF]'
                 }`}
               />
-              Amplitude {amplitudeConfigured ? 'Connected' : 'Fallback'}
+              GTM {integration.gtm ? 'Connected' : 'Local DataLayer'}
             </span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
-                isSupabaseConfigured
+                integration.amplitude
+                  ? 'border-[#D8E8DD] bg-[#EDF7F0] text-[#14532D]'
+                  : 'border-[#E5E8EB] bg-white text-[#6B7684]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  integration.amplitude ? 'bg-[#14532D]' : 'bg-[#9CA3AF]'
+                }`}
+              />
+              Amplitude {integration.amplitude ? 'Connected' : 'Fallback'}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
+                integration.supabase
                   ? 'border-[#D8E8DD] bg-[#EDF7F0] text-[#14532D]'
                   : 'border-[#E5E8EB] bg-white text-[#6B7684]'
               }`}
             >
               <Database className="h-3 w-3" />
-              Supabase {isSupabaseConfigured ? 'Connected' : 'Local Mode'}
+              Supabase {integration.supabase ? 'Connected' : 'Local Mode'}
             </span>
           </div>
         </div>
@@ -226,19 +250,22 @@ export default function AdminGrowthLabPage() {
           </div>
 
           <div className="rounded-2xl border border-[#E5E8EB] bg-white p-5">
-            <p className="text-[12px] font-semibold text-[#6B7684]">CRM 발송 로그</p>
+            <p className="text-[12px] font-semibold text-[#6B7684]">CRM 발송 이력</p>
             <p className="mt-2 text-[28px] font-bold text-[#191F28] tabular-nums">
-              {crmMessages.length}건
+              {crmLogs.length}건
             </p>
-            <p className="mt-1 text-[12px] text-[#8B95A1]">인앱 배너 · Webhook</p>
+            <p className="mt-1 text-[12px] text-[#8B95A1]">누적 인앱 · Webhook 기록</p>
           </div>
 
           <div className="rounded-2xl border border-[#E5E8EB] bg-white p-5">
-            <p className="text-[12px] font-semibold text-[#6B7684]">현재 세션 컨텍스트</p>
-            <p className="mt-2 font-mono text-[16px] font-bold text-[#191F28]">
+            <p className="text-[12px] font-semibold text-[#6B7684]">세션 · 구독 지표</p>
+            <p className="mt-2 font-mono text-[14px] font-bold text-[#191F28]">
               Group {userContext.abGroup} · {userContext.userId.slice(0, 12)}
             </p>
-            <p className="mt-1 truncate text-[12px] text-[#8B95A1]">
+            <p className="mt-1 text-[12px] text-[#4E5968] tabular-nums">
+              MRR {activeMrr.toLocaleString()}원 · LTV {totalLtv.toLocaleString()}원
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-[#8B95A1]">
               Tags:{' '}
               {userContext.healthTags.length > 0 ? userContext.healthTags.join(', ') : '미수집'}
             </p>
@@ -358,7 +385,27 @@ export default function AdminGrowthLabPage() {
                   </code>
                   <h3 className="mt-1 text-[15px] font-bold text-[#191F28]">{sim.title}</h3>
                   <p className="mt-1 text-[12px] leading-relaxed text-[#4E5968]">{sim.desc}</p>
+
+                  {sim.id === 'camp_cart_ab' ? (
+                    <div className="mt-3 inline-flex rounded-full border border-[#E5E8EB] bg-white p-0.5">
+                      {(['A', 'B'] as AbGroup[]).map((group) => (
+                        <button
+                          key={group}
+                          type="button"
+                          onClick={() => setCartAbVariant(group)}
+                          className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                            cartAbVariant === group
+                              ? 'bg-[#14532D] text-white'
+                              : 'text-[#6B7684] hover:text-[#191F28]'
+                          }`}
+                        >
+                          {group === 'A' ? 'A안 (10% 쿠폰)' : 'B안 (무료배송)'}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
+
                 <button
                   type="button"
                   onClick={() => void handleRunCrmSimulator(sim.id)}
@@ -368,6 +415,61 @@ export default function AdminGrowthLabPage() {
                 </button>
               </div>
             ))}
+          </div>
+
+          {/* CRM Delivery History */}
+          <div className="mt-6 border-t border-[#F0F2F5] pt-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-[14px] font-bold text-[#191F28]">
+                <History className="h-4 w-4 text-[#4E5968]" />
+                최근 CRM 발송 이력 ({crmLogs.length}건)
+              </div>
+              <span className="text-[12px] text-[#8B95A1]">
+                인앱 배너를 닫아도 누적 발송 이력은 유지됩니다.
+              </span>
+            </div>
+
+            {crmLogs.length === 0 ? (
+              <p className="mt-3 rounded-xl border border-dashed border-[#E5E8EB] py-6 text-center text-[12px] text-[#8B95A1]">
+                아직 CRM 발송 이력이 없습니다. 위 시뮬레이터 또는 설문·구독 해지를 실행해 보세요.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-[#F0F2F5] overflow-hidden rounded-xl border border-[#E5E8EB] bg-[#FAFBFC]">
+                {crmLogs.slice(0, 12).map((log) => {
+                  const statusMeta = CRM_STATUS_META[log.status];
+                  return (
+                    <div
+                      key={log.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-[12px]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="font-mono font-semibold text-[#191F28]">
+                          {log.campaignId}
+                        </code>
+                        <span className="rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#4E5968] ring-1 ring-[#E5E8EB]">
+                          Group {log.abGroup}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#6B7684]">{log.channel}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusMeta.className}`}
+                        >
+                          {statusMeta.label}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 text-[11px] text-[#8B95A1] tabular-nums">
+                        <span className={log.persisted ? 'font-semibold text-[#14532D]' : ''}>
+                          Supabase {log.persisted ? '저장됨' : '미저장'}
+                        </span>
+                        <span className="font-mono">
+                          {new Date(log.createdAt).toLocaleTimeString('ko-KR')}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -379,7 +481,8 @@ export default function AdminGrowthLabPage() {
                 실시간 Event Stream &amp; QA Validator
               </h2>
               <p className="mt-0.5 text-[12px] text-[#6B7684]">
-                최신 이벤트가 상단에 표시됩니다. 스토어·설문·구독관리에서 행동하면 즉시 기록됩니다.
+                최신 이벤트가 상단에 표시됩니다. 마이페이지 구독 해지 시뮬레이션(LTV 10만 원 이상)도
+                이곳에서 실시간으로 검증할 수 있습니다.
               </p>
             </div>
 
@@ -433,7 +536,36 @@ export default function AdminGrowthLabPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {/* Delivery targets */}
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-medium ${
+                          evt.targets.dataLayer
+                            ? 'bg-[#EDF7F0] text-[#14532D]'
+                            : 'bg-[#F0F2F5] text-[#8B95A1]'
+                        }`}
+                      >
+                        dataLayer {evt.targets.dataLayer ? '✓' : '—'}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-medium ${
+                          evt.targets.amplitude
+                            ? 'bg-[#EDF7F0] text-[#14532D]'
+                            : 'bg-[#F0F2F5] text-[#8B95A1]'
+                        }`}
+                      >
+                        Amplitude {evt.targets.amplitude ? '✓' : '—'}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-medium ${
+                          evt.targets.supabase
+                            ? 'bg-[#EDF7F0] text-[#14532D]'
+                            : 'bg-[#F0F2F5] text-[#8B95A1]'
+                        }`}
+                      >
+                        Supabase {evt.targets.supabase ? '✓' : '—'}
+                      </span>
+
                       {evt.qaWarnings.length === 0 ? (
                         <span className="inline-flex items-center gap-1 font-semibold text-[#14532D]">
                           <CheckCircle2 className="h-3.5 w-3.5" /> QA Pass
