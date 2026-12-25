@@ -41,7 +41,7 @@
 | # | 캠페인 ID | 시나리오 | 트리거 | 자동 액션 | 핵심 KPI |
 |---|---|---|---|---|---|
 | 1 | `camp_quiz_nudge` | **설문 후 미구매 넛지** | `quiz_completed` 발생 후 미구매 상태 | 선택한 `health_tags` 기반 개인화 인앱 배너 + 로그/Webhook 기록 | 설문→구매 전환율 |
-| 2 | `camp_cart_ab` | **장바구니 이탈 A/B 테스트** | `add_to_cart` 후 미결제 상태 | 유저 `ab_group` 50:50 자동 배정 → **A안(`TOYAK10` 10% 쿠폰)** vs **B안(`FREESHIP` 무료배송)** 자동 노출 | 장바구니 회수율, 객단가(AOV) |
+| 2 | `camp_cart_ab` | **장바구니 이탈 A/B 테스트** | `add_to_cart` 후 60초간 미결제 (시연용 기준, 구매 전까지 24시간에 1회) | 유저 `ab_group` 50:50 자동 배정 → **A안(`TOYAK10` 10% 쿠폰)** vs **B안(`FREESHIP` 무료배송)** 자동 노출. 이미 무료배송 대상(정기구독 포함 또는 5만 원 이상)이면 B안은 쿠폰 대신 무료배송 적용 안내로 대체 | 장바구니 회수율, 객단가(AOV) |
 | 3 | `camp_churn_defense` | **구독 해지 방어** | `cancel_intent_clicked` → 사유 선택 | 사유별 오퍼 분기(`leftover` → 1개월 일시정지 / `price` → 다음 달 20% 할인) + LTV 10만 원 이상 해지 시 **Slack/Webhook 알림** | 해지 방어율(Save Rate), 방어된 MRR |
 
 ---
