@@ -15,6 +15,7 @@ import type {
 } from '@/lib/types';
 import { getProductById } from '@/lib/data/products';
 import {
+  createId,
   createPersistentStore,
   getDemoUserContext,
   getTrackedEvents,
@@ -95,6 +96,27 @@ const getServerUserContext = () => SERVER_USER_CONTEXT;
 const getServerEvents = () => SERVER_EVENTS;
 const getServerCrmMessages = () => SERVER_CRM_MESSAGES;
 const getServerCrmLogs = () => SERVER_CRM_LOGS;
+
+export interface AnalyticsItem {
+  item_id: string;
+  item_name: string;
+  item_category: string;
+  item_variant: PurchaseType;
+  price: number;
+  quantity: number;
+}
+
+/** GA4 표준 전자상거래 items 배열 변환 (begin_checkout · purchase 공용) */
+export function toAnalyticsItems(items: CartItem[]): AnalyticsItem[] {
+  return items.map((item) => ({
+    item_id: item.productId,
+    item_name: item.productName,
+    item_category: getProductById(item.productId)?.category ?? '건강기능식품',
+    item_variant: item.purchaseType,
+    price: item.unitPrice,
+    quantity: item.quantity,
+  }));
+}
 
 /** 배송 1회당 금액(monthlyPrice)을 30일 기준 MRR로 환산 */
 export function calculateSubscriptionMrr(
@@ -266,7 +288,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const totalAmount = Math.max(0, subtotal + shippingFee - discountAmount);
 
     const order: OrderRecord = {
-      id: `ord_${Date.now().toString().slice(-6)}`,
+      id: createId('ord'),
       userId: ctx.userId,
       items: [...currentCart],
       subtotal,
@@ -281,10 +303,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const newSubs: Subscription[] = currentCart
       .filter((i) => i.purchaseType === 'subscription')
-      .map((i, idx) => {
+      .map((i) => {
         const cyclePrice = i.unitPrice * i.quantity;
         return {
-          id: `sub_${Date.now().toString().slice(-5)}_${idx}`,
+          id: createId('sub'),
           productId: i.productId,
           productName: i.quantity > 1 ? `${i.productName} ×${i.quantity}` : i.productName,
           monthlyPrice: cyclePrice,
@@ -307,6 +329,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       is_subscription: isSubscription,
       item_count: currentCart.reduce((s, i) => s + i.quantity, 0),
       currency: 'KRW',
+      items: toAnalyticsItems(currentCart),
     });
 
     cartStore.update(() => []);

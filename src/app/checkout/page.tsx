@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CheckCircle2, Tag, Activity, ArrowRight } from 'lucide-react';
-import { useStore } from '@/components/StoreProvider';
+import { toAnalyticsItems, useStore } from '@/components/StoreProvider';
 import { getIntegrationStatus, trackEvent } from '@/lib/analytics/tracker';
 import type { OrderRecord } from '@/lib/types';
 
@@ -42,6 +42,7 @@ function CheckoutContent() {
       item_count: cart.reduce((s, i) => s + i.quantity, 0),
       has_subscription: hasSubscription,
       currency: 'KRW',
+      items: toAnalyticsItems(cart),
     });
   }, [cart, cartTotal, hasSubscription]);
 
@@ -92,9 +93,12 @@ function CheckoutContent() {
             <h1 className="mt-5 text-[26px] font-bold tracking-[-0.03em] text-[#191F28]">
               데모 주문이 완료되었습니다
             </h1>
-            <p className="mt-2 text-[14px] text-[#6B7684]">
-              주문번호{' '}
-              <span className="font-mono font-semibold text-[#191F28]">{completedOrder.id}</span> ·{' '}
+            <p className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[14px] text-[#6B7684]">
+              <span className="break-all">
+                주문번호{' '}
+                <span className="font-mono font-semibold text-[#191F28]">{completedOrder.id}</span>
+              </span>
+              <span aria-hidden="true">·</span>
               <span className="font-semibold text-[#191F28] tabular-nums">
                 {completedOrder.totalAmount.toLocaleString()}원
               </span>
