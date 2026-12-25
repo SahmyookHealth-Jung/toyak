@@ -1,7 +1,6 @@
 # ToYak v2 — AI Handoff Log
 
-- **상태 (2026-12-25, Claude Code)**: Phase 1 마감. Antigravity 교차 리뷰 18건 검수·수용, Claude Code 후속 5건(RLS SQL, 장바구니 이탈 자동 실행, 무료배송 분기, 상품 문구·TAXONOMY, README) 완료. `lint`·`build`·프로덕션 화면 점검 통과.
-- **CRM 동작 기준**: `camp_cart_ab`는 담은 뒤 60초 미결제 시 자동 실행(구매 전 24시간에 1회). `/admin` 시뮬레이터는 무료배송 여부와 무관하게 기본 A/B안을 보여준다. `toyak_cart_v2` 키를 바꾸면 `engine.ts`의 `CART_STORAGE_KEY`도 함께 바꾼다.
-- **사용자 작업**: Supabase SQL Editor에서 `supabase/rls.sql` 실행(필수), `supabase/schema.sql` 재실행(선택, 상품 문구 갱신).
-- **남은 일**: `docs/screenshots/`는 수정 전 화면이라 커밋하지 않음 → 배포본 기준으로 재촬영. 해지 방어 캠페인의 인앱 기록 시점(해지 확정 → 사유 선택) 조정 검토.
-- **다음 단계**: GTM·GA4·Supabase 이벤트 수와 매출 대조 → CSM Health Score.
+- **상태 (2026-12-25, Antigravity 구현 · Claude Code 검수·배포)**: `begin_checkout`·`purchase` 공용 `toAnalyticsItems`(`items` 6키), `createId('ord'/'sub')`, CRM 배너 1280/375px 반응형, `--font-mono`·`ProductVisual` 한글 Pretendard 폴백, `"설문"` 문구 교체 6건 완료 (`docs/` 기존 변경분 보존).
+- **검증**: `npm run lint`(0) · `npm run build`(18/18) · 프로덕션 브라우저 2종 주문(`items` 2건·`ord_` ID 2건 고유·QA 경고 0·콘솔 에러 0) 및 1280px/375px 배너·모바일 주문번호 줄바꿈 통과.
+- **CRM·연동 유지**: `camp_cart_ab` 60초 자동 실행, Supabase RLS 완료. GTM **버전 4 게시 완료**: 배포본 주문으로 GA4 실시간 보고서에서 `purchase` `value` 33150과 매개변수 16개 확인, `gtm.init` 전송 중단. GA4 맞춤 정의 17개 등록 완료. GA4 속성 통화 USD → KRW 변경 필요(`docs/gtm/README.md`).
+- **다음 단계 (Claude Code)**: 변경분 검수·커밋 및 GTM·GA4·Supabase 매출·`items` 대조 → CSM Health Score 착수.

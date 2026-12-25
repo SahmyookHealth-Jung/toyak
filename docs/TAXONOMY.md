@@ -56,10 +56,24 @@
 - `saved_mrr`, `lost_mrr`: 배송 1회 금액 × 30 ÷ 배송 주기(일). 60일 주기 구독은 절반으로 환산
 - `ltv_amount`: 해당 구독의 누적 결제 금액
 
+### `items` 규격 (`begin_checkout`, `purchase`)
+
+GA4 상품별 구매 보고서에 쓰는 상품 배열입니다. 장바구니 한 줄이 한 항목입니다.
+
+| 키 | 타입 | 값 |
+|---|---|---|
+| `item_id` | `string` | 상품 ID |
+| `item_name` | `string` | 상품명 (수량 표기 없이) |
+| `item_category` | `string` | 상품 카테고리 |
+| `item_variant` | `"one_time" \| "subscription"` | 구매 방식 |
+| `price` | `number` | 1개 단가 |
+| `quantity` | `number` | 수량 |
+
 ### dataLayer 전송 규칙
 
 - GTM은 이전 push의 값을 기억하므로, 직전 이벤트에만 있던 키는 `undefined`로 비워서 보냅니다. 누락된 파라미터가 이전 값으로 채워져 오류가 가려지는 것을 막기 위해서입니다.
 - `_clear: true`를 함께 보내 `health_tags` 같은 배열이 이전 값과 병합되지 않게 합니다.
+- GA4로는 일부 값의 이름을 바꾸거나 제외해서 보냅니다. 매핑과 설정 파일은 [GTM 가이드](gtm/README.md)에 있습니다.
 
 ---
 
