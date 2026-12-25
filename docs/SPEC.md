@@ -12,7 +12,7 @@
 2. **[1차 핵심] Stage 4 (CRM)**: 행동 기반 자동화 시나리오 3종(설문 넛지·장바구니 A/B·해지 방어) + Webhook 알림
 3. **[2차 확장] Stage 2 (Onboarding)**: 가상 고객사 30일 온보딩 패키지(WBS·연동 가이드·교육 교안)
 4. **[2차 확장] Stage 1 (Sales)**: 공개 마테크 스택 스캐너 + HubSpot 파이프라인 + AI 콜드메일/MEDDPICC/ROI 계산기
-5. **[2차 확장] Stage 5 (CSM)**: 가상 고객사 50곳 합성 DB + SQL Health Score + Looker Studio + QBR/업셀 덱
+5. **[2차 확장] Stage 5 (CSM)**: 가상 고객사 50곳 합성 DB + SQL Health Score + 대시보드(`/csm`) + QBR 자료 — 구현 완료 ([기준](csm/health-score.md))
 
 ---
 
