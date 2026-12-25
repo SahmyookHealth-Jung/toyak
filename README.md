@@ -1,6 +1,6 @@
 # ToYak
 
-30초 건강 설문으로 영양제를 추천하고 정기구독으로 이어지는 맞춤형 건강기능식품 D2C 데모입니다.
+30초 건강 설문으로 영양제를 추천하고 정기구독으로 이어지는 맞춤형 건강기능식품 D2C 데모입니다. 2024년에 만든 투약 관리 앱 ToYak의 기획을 영양제 큐레이션 커머스로 발전시켰습니다.
 쇼핑몰 자체보다 **이벤트 설계 → 데이터 수집 → QA → CRM 자동화**가 한 서비스 안에서 어떻게 연결되는지 보여주기 위해 만들었습니다.
 
 **라이브 데모: https://toyak.vercel.app** · 운영 콘솔: [/admin](https://toyak.vercel.app/admin) · CSM 대시보드: [/csm](https://toyak.vercel.app/csm)
@@ -119,6 +119,6 @@ Supabase는 SQL Editor에서 [schema.sql](supabase/schema.sql), [rls.sql](supaba
 
 ## 문서
 
-[서비스 기획](docs/SPEC.md) · [이벤트 정의](docs/TAXONOMY.md) · [작업 로그](docs/HANDOFF.md)
+[프로젝트 사례](docs/portfolio/case-studies.md) · [서비스 기획](docs/SPEC.md) · [이벤트 정의](docs/TAXONOMY.md) · [작업 로그](docs/HANDOFF.md)
 
 기획과 의사결정은 정승우가 맡았고, 구현과 교차 리뷰에는 Claude Code와 Gemini Antigravity를 활용했습니다.
