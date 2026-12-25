@@ -128,7 +128,7 @@ export function ProductVisual({ productId, size = 'md', className = '' }: Produc
           fill="#191F28"
           fontSize="15"
           fontWeight="700"
-          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+          fontFamily="var(--font-mono)"
         >
           {palette.code}
         </text>

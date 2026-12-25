@@ -41,7 +41,7 @@ export default function HomePage() {
             <h1 className="mt-5 text-[36px] font-bold leading-[1.15] tracking-[-0.035em] text-[#191F28] sm:text-[52px]">
               내 몸에 필요한 성분만,
               <br />
-              30초 진단으로 정확하게.
+              30초 설문으로 간편하게.
             </h1>
 
             <p className="mt-6 max-w-[480px] text-[16px] leading-[1.65] text-[#4E5968] sm:text-[18px]">

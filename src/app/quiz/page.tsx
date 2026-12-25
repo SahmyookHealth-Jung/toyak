@@ -296,7 +296,7 @@ function QuizContent({ entryPoint }: { entryPoint: string }) {
         {step === 4 ? (
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EDF7F0] px-3 py-1 text-[12px] font-semibold text-[#14532D]">
-              진단 완료 · 월 예산 {recommendation.budgetLimit.toLocaleString()}원 기준 설계
+              설문 완료 · 월 예산 {recommendation.budgetLimit.toLocaleString()}원 기준 설계
             </div>
             <h1 className="mt-4 text-[28px] font-bold leading-[1.25] tracking-[-0.03em] text-[#191F28] sm:text-[34px]">
               응답하신 고민과 생활습관에 맞춘
@@ -400,7 +400,7 @@ function QuizContent({ entryPoint }: { entryPoint: string }) {
                   onClick={handleReset}
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E8EB] bg-white px-5 py-3.5 text-[14px] font-semibold text-[#4E5968] hover:bg-[#F5F6F7]"
                 >
-                  <RotateCcw className="h-4 w-4" /> 다시 진단
+                  <RotateCcw className="h-4 w-4" /> 다시 설문하기
                 </button>
               </div>
             </div>
